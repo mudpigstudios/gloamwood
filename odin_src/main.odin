@@ -23,32 +23,6 @@ GAME_MODES := [4]GameMode{
 	{50, 25, 313}, // bigger
 }
 
-draw_button :: proc(text: cstring, x, y, width, height: f32, font: rl.Font, font_size: f32) -> bool {
-	mouse := rl.GetMousePosition()
-	rect := rl.Rectangle{x, y, width, height}
-	hover := rl.CheckCollisionPointRec(mouse, rect)
-
-	bg_color := rl.Color{30, 30, 45, 255}
-	if hover {
-		bg_color = rl.Color{50, 50, 75, 255}
-		if rl.IsMouseButtonDown(.LEFT) {
-			bg_color = rl.Color{20, 20, 30, 255}
-		}
-	}
-
-	rl.DrawRectangleRec(rect, bg_color)
-	rl.DrawRectangleLinesEx(rect, 1.5, rl.WHITE)
-
-	text_size := rl.MeasureTextEx(font, text, font_size, 1)
-	text_pos := rl.Vector2{
-		x + (width - text_size.x) / 2.0,
-		y + (height - text_size.y) / 2.0,
-	}
-	rl.DrawTextEx(font, text, text_pos, font_size, 1, rl.WHITE)
-
-	return hover && rl.IsMouseButtonReleased(.LEFT)
-}
-
 draw_tile_text :: proc(text: cstring, j, i: int, font: rl.Font, font_size: f32, color: rl.Color) {
 	text_size := rl.MeasureTextEx(font, text, font_size, 1)
 	x_pos := f32(j) * 32.0 + (32.0 - text_size.x) / 2.0
@@ -129,6 +103,32 @@ main :: proc() {
 	rl.SetTextureFilter(tiles_tex, .POINT)
 	rl.SetTextureFilter(chars_tex, .POINT)
 	rl.SetTextureFilter(interface_tex, .POINT)
+
+	chars_img := rl.LoadImageFromTexture(chars_tex)
+	defer rl.UnloadImage(chars_img)
+
+	monster_textures: [10]rl.Texture2D
+	weapon_textures: [10]rl.Texture2D
+	for i in 0..<10 {
+		m_img := rl.ImageFromImage(chars_img, {f32(i) * 16.0, 0.0, 16.0, 16.0})
+		monster_textures[i] = rl.LoadTextureFromImage(m_img)
+		rl.SetTextureFilter(monster_textures[i], .POINT)
+		rl.UnloadImage(m_img)
+
+		w_img := rl.ImageFromImage(chars_img, {f32(i) * 16.0, 16.0, 16.0, 16.0})
+		weapon_textures[i] = rl.LoadTextureFromImage(w_img)
+		rl.SetTextureFilter(weapon_textures[i], .POINT)
+		rl.UnloadImage(w_img)
+	}
+	defer {
+		for i in 0..<10 {
+			rl.UnloadTexture(monster_textures[i])
+			rl.UnloadTexture(weapon_textures[i])
+		}
+	}
+
+	clay_memory := ui_init(font)
+	defer free(clay_memory)
 
 	seed_counter: u64 = 0
 	world: WorldMap
@@ -235,6 +235,17 @@ main :: proc() {
 			right_click_t = t
 		}
 		last_game_time = t
+
+		ui_render_commands := ui_build_layout(
+			&world,
+			&monster_textures,
+			&weapon_textures,
+			&menu_open,
+			&r_pressed,
+			&mapw,
+			&maph,
+			&mines,
+		)
 
 		rl.BeginDrawing()
 		rl.ClearBackground(OUTER_BG_COLOR)
@@ -360,144 +371,7 @@ main :: proc() {
 			}
 		}
 
-		for i in 1..=9 {
-			counts_cstr := fmt.ctprintf("%02dx", world.counts[i])
-			text_x := f32(i - 1) * 100.0 + 10.0
-			text_y := f32(world.maph) * 32.0 + 50.0 + 15.0
-			rl.DrawTextEx(font, counts_cstr, {text_x, text_y}, 24, 1, rl.WHITE)
-
-			icon_offset: f32 = world.counts[i] > 99 ? 64.0 : 48.0
-			icon_x := f32(i - 1) * 100.0 + icon_offset
-			icon_y := f32(world.maph) * 32.0 + 50.0 + 11.0
-
-			source_rect := rl.Rectangle{f32(i) * 16.0, 0.0, 16.0, 16.0}
-			dest_rect := rl.Rectangle{icon_x, icon_y, 32.0, 32.0}
-			rl.DrawTexturePro(chars_tex, source_rect, dest_rect, {0, 0}, 0, rl.WHITE)
-		}
-
-		if world.initialized {
-			hero := worldmap_hero(&world)
-			hp_cstr := fmt.ctprintf("HP: %d/%d", hero.hp, world.maxhp)
-			hp_w := rl.MeasureTextEx(font, hp_cstr, 24, 1).x
-			rl.DrawTextEx(font, hp_cstr, {f32(rl.GetScreenWidth()) / 2.0 - hp_w / 2.0, 13}, 24, 1, rl.WHITE)
-
-			rl.DrawRectangleLinesEx(rl.Rectangle{100, 9, 32, 32}, 2, rl.WHITE)
-			rl.DrawTexturePro(
-				chars_tex,
-				{f32(world.item) * 16.0, 16.0, 16.0, 16.0},
-				{100, 9, 32, 32},
-				{0, 0},
-				0,
-				rl.WHITE,
-			)
-
-			item_cstr := fmt.ctprintf("%d", world.item)
-			rl.DrawTextEx(font, item_cstr, {75, 9}, 28, 1, rl.WHITE)
-
-			eff_buf: [128]u8
-			eff_len := 0
-			for val, idx in EFFECTIVE[world.item] {
-				if idx > 0 {
-					eff_buf[eff_len] = ' '
-					eff_len += 1
-				}
-				num_str := fmt.bprintf(eff_buf[eff_len:], "%d", val)
-				eff_len += len(num_str)
-			}
-			eff_cstr := fmt.ctprintf("%s", string(eff_buf[:eff_len]))
-			rl.DrawTextEx(font, eff_cstr, {140, 5}, 20, 1, rl.GREEN)
-
-			ineff_buf: [128]u8
-			ineff_len := 0
-			for val, idx in INEFFECTIVE[world.item] {
-				if idx > 0 {
-					ineff_buf[ineff_len] = ' '
-					ineff_len += 1
-				}
-				num_str := fmt.bprintf(ineff_buf[ineff_len:], "%d", val)
-				ineff_len += len(num_str)
-			}
-			ineff_cstr := fmt.ctprintf("%s", string(ineff_buf[:ineff_len]))
-			rl.DrawTextEx(font, ineff_cstr, {140, 25}, 20, 1, rl.RED)
-		}
-
-		if world.game_over == 1 {
-			text_w := rl.MeasureTextEx(font, "You Win!", 48, 1).x
-			x_pos := f32(rl.GetScreenWidth()) / 2.0 - text_w / 2.0
-			y_pos := f32(rl.GetScreenHeight()) / 2.0 - 24.0
-			rl.DrawTextEx(font, "You Win!", {x_pos, y_pos}, 48, 1, rl.Color{255, 255, 255, 204})
-		} else if world.game_over == 2 {
-			text_w := rl.MeasureTextEx(font, "Game Over", 48, 1).x
-			x_pos := f32(rl.GetScreenWidth()) / 2.0 - text_w / 2.0
-			y_pos := f32(rl.GetScreenHeight()) / 2.0 - 24.0
-			rl.DrawTextEx(font, "Game Over", {x_pos, y_pos}, 48, 1, rl.Color{255, 255, 255, 204})
-		}
-
-		// Menu button
-		if draw_button("Menu", 5, 5, 80, 40, font, 18) {
-			menu_open = true
-		}
-
-		// Restart button
-		if draw_button("Restart", f32(rl.GetScreenWidth() - 95), 5, 90, 40, font, 18) {
-			r_pressed = true
-		}
-
-		if menu_open {
-			menu_w := min(f32(rl.GetScreenWidth()) - 40.0, 560.0)
-			menu_h := min(f32(rl.GetScreenHeight()) - 40.0, 560.0)
-			menu_x := (f32(rl.GetScreenWidth()) - menu_w) / 2.0
-			menu_y := (f32(rl.GetScreenHeight()) - menu_h) / 2.0
-
-			rl.DrawRectangleRounded({menu_x, menu_y, menu_w, menu_h}, 0.05, 4, rl.Color{10, 10, 20, 245})
-			rl.DrawRectangleRoundedLines({menu_x, menu_y, menu_w, menu_h}, 0.05, 4, rl.WHITE)
-
-			title_w := rl.MeasureTextEx(font, "GLOAMWOOD MENU", 24, 1).x
-			rl.DrawTextEx(font, "GLOAMWOOD MENU", {menu_x + (menu_w - title_w) / 2.0, menu_y + 20}, 24, 1, rl.WHITE)
-
-			btn_w: f32 = 90
-			btn_h: f32 = 35
-			start_x := menu_x + (menu_w - (4.0 * btn_w + 3.0 * 10.0)) / 2.0
-			btn_y := menu_y + 60
-
-			for mode, idx in GAME_MODES {
-				mode_str := fmt.ctprintf("%dx%d", mode.w, mode.h)
-				bx := start_x + f32(idx) * (btn_w + 10.0)
-				if draw_button(mode_str, bx, btn_y, btn_w, btn_h, font, 16) {
-					mapw = mode.w
-					maph = mode.h
-					mines = mode.mines
-					r_pressed = true
-					menu_open = false
-				}
-			}
-
-			close_bx := menu_x + menu_w - 90.0 - 20.0
-			if draw_button("Close", close_bx, btn_y, 90.0, btn_h, font, 16) {
-				menu_open = false
-			}
-
-			for i in 1..=9 {
-				ry := menu_y + 120.0 + f32(i - 1) * 44.0
-				rx := menu_x + 20.0
-
-				rl.DrawTexturePro(chars_tex, {f32(i) * 16.0, 0, 16, 16}, {rx, ry, 24, 24}, {0, 0}, 0, rl.WHITE)
-				rl.DrawTexturePro(chars_tex, {f32(i) * 16.0, 16.0, 16.0, 16.0}, {rx + 28.0, ry, 24, 24}, {0, 0}, 0, rl.WHITE)
-				rl.DrawTextEx(font, "Kill:", {rx + 60.0, ry + 4.0}, 16, 1, rl.GREEN)
-
-				for j, idx in EFFECTIVE[i] {
-					icon_x := rx + 95.0 + f32(idx) * 26.0
-					rl.DrawTexturePro(chars_tex, {f32(j) * 16.0, 0, 16, 16}, {icon_x, ry, 24, 24}, {0, 0}, 0, rl.WHITE)
-				}
-
-				rl.DrawTextEx(font, "Weak:", {rx + 215.0, ry + 4.0}, 16, 1, rl.RED)
-
-				for j, idx in INEFFECTIVE[i] {
-					icon_x := rx + 265.0 + f32(idx) * 26.0
-					rl.DrawTexturePro(chars_tex, {f32(j) * 16.0, 0, 16, 16}, {icon_x, ry, 24, 24}, {0, 0}, 0, rl.WHITE)
-				}
-			}
-		}
+		clay_raylib_render(&ui_render_commands)
 
 		rl.EndDrawing()
 	}
