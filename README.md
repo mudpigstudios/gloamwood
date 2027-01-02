@@ -1,3 +1,15 @@
-Little minesweeper game to play around with macroquad.rs
+# Gloamwood
 
-There is probably some strange rust code as I'm also poking around to see what I can do.
+Little minesweeper-like game written in Odin using `vendor:raylib` and Clay UI.
+
+## Running
+
+```sh
+odin run src
+```
+
+## Building
+
+```sh
+odin build src -out:gloamwood
+```
